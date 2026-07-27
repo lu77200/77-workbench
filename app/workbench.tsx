@@ -4,12 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 type Tab = "today" | "calendar" | "tasks" | "idea" | "topics" | "viral" | "review" | "life" | "data";
 type Area = "工作" | "自媒体" | "生活";
-type Todo = { id: number; text: string; done: boolean; area: Area };
+type Todo = { id: number; text: string; done: boolean; area: Area; dueDate?: string; dueTime?: string };
 type CalEvent = { id: number; title: string; date: string; time: string; area: Area };
 type Topic = { id: number; title: string; angle: string; platform: string; status: string };
 type Viral = { id: number; title: string; url: string; platform: string; hook: string; lesson: string; structure?: string };
-type Review = { date: string; ideas: number; scripts: number; filmed: number; edited: number; published: number; note: string };
-type AppState = { todos: Todo[]; events: CalEvent[]; topics: Topic[]; virals: Viral[]; reviews: Review[]; inspirations: string[]; reading: string; journal: string; exercise: boolean; experienceDone: boolean; weeklyGoal: number; rewardText: string };
+type CreatorAccount = "工作账号" | "自媒体账号";
+type Review = { date: string; account: CreatorAccount; ideas: number; scripts: number; filmed: number; edited: number; published: number; note: string };
+type Habit = { id: number; name: string; area: Area; target: number; points: number; core: boolean; doneDates: string[] };
+type AppState = { todos: Todo[]; events: CalEvent[]; topics: Topic[]; virals: Viral[]; reviews: Review[]; habits: Habit[]; inspirations: string[]; reading: string; journal: string; exercise: boolean; experienceDone: boolean; weeklyGoal: number; rewardText: string };
 
 const areas: Area[] = ["工作", "自媒体", "生活"];
 const nav: { id: Tab; icon: string; label: string; sub: string }[] = [
@@ -26,9 +28,8 @@ const nav: { id: Tab; icon: string; label: string; sub: string }[] = [
 
 const seed: AppState = {
   todos: [
-    { id: 1, text: "完成今天最重要的一项工作", done: false, area: "工作" },
-    { id: 2, text: "推进一条内容到下一个阶段", done: false, area: "自媒体" },
-    { id: 3, text: "运动 30 分钟", done: false, area: "生活" },
+    { id: 1, text: "完成今天最重要的一项工作", done: false, area: "工作", dueDate: new Date().toISOString().slice(0,10), dueTime: "10:00" },
+    { id: 2, text: "推进一条内容到下一个阶段", done: false, area: "自媒体", dueDate: new Date().toISOString().slice(0,10), dueTime: "15:00" },
   ],
   events: [
     { id: 11, title: "集中处理工作", date: new Date().toISOString().slice(0,10), time: "10:00", area: "工作" },
@@ -38,6 +39,12 @@ const seed: AppState = {
   topics: [],
   virals: [],
   reviews: [],
+  habits: [
+    { id: 101, name: "阅读", area: "生活", target: 5, points: 3, core: true, doneDates: [] },
+    { id: 102, name: "写手帐", area: "生活", target: 5, points: 3, core: true, doneDates: [] },
+    { id: 103, name: "运动", area: "生活", target: 3, points: 5, core: true, doneDates: [] },
+    { id: 104, name: "新体验", area: "生活", target: 3, points: 5, core: true, doneDates: [] },
+  ],
   inspirations: [],
   reading: "",
   journal: "",
@@ -81,7 +88,8 @@ function normalizeState(value: Partial<AppState> | null): AppState {
     events: value?.events ?? seed.events,
     topics: value?.topics ?? [],
     virals: value?.virals ?? [],
-    reviews: value?.reviews ?? [],
+    reviews: (value?.reviews ?? []).map(r => ({ ...r, account: r.account ?? "自媒体账号" })),
+    habits: value?.habits ?? seed.habits,
     inspirations: value?.inspirations ?? [],
   };
 }
@@ -100,6 +108,8 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
   const [eventTime, setEventTime] = useState("09:00");
   const [todoText, setTodoText] = useState("");
   const [todoArea, setTodoArea] = useState<Area>("工作");
+  const [todoDate, setTodoDate] = useState("");
+  const [todoTime, setTodoTime] = useState("09:00");
   const [ideaInput, setIdeaInput] = useState("");
   const [candidates, setCandidates] = useState<Topic[]>([]);
   const [viralTitle, setViralTitle] = useState("");
@@ -110,6 +120,11 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
   const [manualPlatform, setManualPlatform] = useState("小红书");
   const [scraping, setScraping] = useState(false);
   const [scrapeMessage, setScrapeMessage] = useState("");
+  const [creatorAccount, setCreatorAccount] = useState<CreatorAccount>("工作账号");
+  const [calendarKind, setCalendarKind] = useState<"任务"|"日程">("任务");
+  const [habitName, setHabitName] = useState("");
+  const [habitArea, setHabitArea] = useState<Area>("生活");
+  const [habitTarget, setHabitTarget] = useState(5);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -141,26 +156,38 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
   const today = dateKey(new Date());
   const todayEvents = state.events.filter(e => e.date === today);
   const doneTodos = state.todos.filter(t => t.done).length;
-  const todayReview = state.reviews.find(r => r.date === today) ?? { date: today, ideas: 0, scripts: 0, filmed: 0, edited: 0, published: 0, note: "" };
-  const points = state.reviews.reduce((sum,r) => sum+r.ideas*2+r.scripts*6+r.filmed*10+r.edited*8+r.published*20,0) + state.todos.filter(t=>t.done).length*3 + (state.exercise?5:0) + (state.experienceDone?8:0);
-  const weekPoints = todayReview.ideas*2+todayReview.scripts*6+todayReview.filmed*10+todayReview.edited*8+todayReview.published*20 + (state.exercise?5:0) + (state.experienceDone?8:0);
+  const emptyReview: Review = { date: today, account: creatorAccount, ideas: 0, scripts: 0, filmed: 0, edited: 0, published: 0, note: "" };
+  const todayReview = state.reviews.find(r => r.date === today && r.account === creatorAccount) ?? emptyReview;
+  const reviewScore = (r: Review) => r.ideas*2+r.scripts*6+r.filmed*10+r.edited*8+r.published*20;
+  const habitPoints = state.habits.reduce((sum,h)=>sum+(h.doneDates.includes(today)?h.points:0),0);
+  const points = state.reviews.reduce((sum,r) => sum+reviewScore(r),0) + state.todos.filter(t=>t.done).length*3 + habitPoints;
+  const workPoints = state.reviews.filter(r=>r.account==="工作账号").reduce((sum,r)=>sum+reviewScore(r),0);
+  const mediaPoints = state.reviews.filter(r=>r.account==="自媒体账号").reduce((sum,r)=>sum+reviewScore(r),0);
+  const weekPoints = workPoints + mediaPoints + habitPoints;
   const days = useMemo(() => monthDays(viewMonth), [viewMonth]);
 
   function addEvent() {
     if (!eventTitle.trim()) return;
-    setState(s => ({ ...s, events: [...s.events, { id: Date.now(), title: eventTitle.trim(), date: selectedDate, time: eventTime, area: eventArea }] }));
+    if (calendarKind === "任务") {
+      setState(s => ({ ...s, todos: [...s.todos, { id: Date.now(), text: eventTitle.trim(), done: false, area: eventArea, dueDate: selectedDate, dueTime: eventTime }] }));
+    } else {
+      setState(s => ({ ...s, events: [...s.events, { id: Date.now(), title: eventTitle.trim(), date: selectedDate, time: eventTime, area: eventArea }] }));
+    }
     setEventTitle("");
   }
   function addTodo() {
     if (!todoText.trim()) return;
-    setState(s => ({ ...s, todos: [...s.todos, { id: Date.now(), text: todoText.trim(), done: false, area: todoArea }] }));
+    setState(s => ({ ...s, todos: [...s.todos, { id: Date.now(), text: todoText.trim(), done: false, area: todoArea, dueDate: todoDate || undefined, dueTime: todoDate ? todoTime : undefined }] }));
     setTodoText("");
   }
   function saveReview<K extends keyof Review>(key: K, value: Review[K]) {
     setState(s => {
-      const exists = s.reviews.some(r => r.date === today);
-      return { ...s, reviews: exists ? s.reviews.map(r => r.date === today ? { ...r, [key]: value } : r) : [...s.reviews, { ...todayReview, [key]: value }] };
+      const exists = s.reviews.some(r => r.date === today && r.account === creatorAccount);
+      return { ...s, reviews: exists ? s.reviews.map(r => r.date === today && r.account === creatorAccount ? { ...r, [key]: value } : r) : [...s.reviews, { ...todayReview, [key]: value }] };
     });
+  }
+  function toggleHabit(id: number) {
+    setState(s=>({...s,habits:s.habits.map(h=>h.id===id?{...h,doneDates:h.doneDates.includes(today)?h.doneDates.filter(d=>d!==today):[...h.doneDates,today]}:h)}));
   }
   async function scrapeViral() {
     if (!viralUrl.trim()) { setScrapeMessage("请先粘贴公开链接"); return; }
@@ -216,11 +243,11 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
     if (active === "calendar") return <div className="page-stack">
       <div className="section-intro"><span className="eyebrow">THREE WORLDS, ONE RHYTHM</span><h1>三域日历</h1><p>分别安排工作、自媒体和生活，也可以叠加查看完整的一天。</p></div>
       <div className="calendar-tools"><div className="segmented">{(["全部",...areas] as const).map(a=><button className={areaFilter===a?"selected":""} onClick={()=>setAreaFilter(a)} key={a}>{a}</button>)}</div><div className="month-switch"><button onClick={()=>setViewMonth(new Date(viewMonth.getFullYear(),viewMonth.getMonth()-1,1))}>‹</button><strong>{viewMonth.getFullYear()}年 {viewMonth.getMonth()+1}月</strong><button onClick={()=>setViewMonth(new Date(viewMonth.getFullYear(),viewMonth.getMonth()+1,1))}>›</button></div></div>
-      <div className="calendar-wrap"><div className="calendar"><div className="weekdays">{["日","一","二","三","四","五","六"].map(x=><span key={x}>{x}</span>)}</div><div className="month-grid">{days.map(d=>{const key=dateKey(d);const events=state.events.filter(e=>e.date===key&&(areaFilter==="全部"||e.area===areaFilter));return <button className={`day ${key===today?"today":""} ${key===selectedDate?"picked":""} ${d.getMonth()!==viewMonth.getMonth()?"muted":""}`} key={key} onClick={()=>setSelectedDate(key)}><b>{d.getDate()}</b><div>{events.slice(0,3).map(e=><span className={e.area} key={e.id}>{e.time} {e.title}</span>)}</div></button>})}</div></div>
-      <aside className="event-editor panel"><span className="mini-label">NEW EVENT</span><h2>{selectedDate}</h2><label>日程<input value={eventTitle} onChange={e=>setEventTitle(e.target.value)} placeholder="要安排什么？"/></label><label>时间<input type="time" value={eventTime} onChange={e=>setEventTime(e.target.value)}/></label><label>板块<select value={eventArea} onChange={e=>setEventArea(e.target.value as Area)}>{areas.map(a=><option key={a}>{a}</option>)}</select></label><button className="primary-btn" onClick={addEvent}>加入日历</button><div className="event-list">{state.events.filter(e=>e.date===selectedDate).map(e=><div key={e.id}><span className={`area-dot ${e.area}`}/><p><strong>{e.time} {e.title}</strong><small>{e.area}</small></p><button onClick={()=>setState(s=>({...s,events:s.events.filter(x=>x.id!==e.id)}))}>×</button></div>)}</div></aside></div>
+      <div className="calendar-wrap"><div className="calendar"><div className="weekdays">{["日","一","二","三","四","五","六"].map(x=><span key={x}>{x}</span>)}</div><div className="month-grid">{days.map(d=>{const key=dateKey(d);const events=state.events.filter(e=>e.date===key&&(areaFilter==="全部"||e.area===areaFilter));const tasks=state.todos.filter(t=>t.dueDate===key&&(areaFilter==="全部"||t.area===areaFilter));return <button className={`day ${key===today?"today":""} ${key===selectedDate?"picked":""} ${d.getMonth()!==viewMonth.getMonth()?"muted":""}`} key={key} onClick={()=>setSelectedDate(key)}><b>{d.getDate()}</b><div>{tasks.slice(0,2).map(t=><span className={`${t.area} calendar-task ${t.done?"task-done":""}`} key={`t${t.id}`}>□ {t.dueTime} {t.text}</span>)}{events.slice(0,2).map(e=><span className={e.area} key={`e${e.id}`}>{e.time} {e.title}</span>)}</div></button>})}</div></div>
+      <aside className="event-editor panel"><span className="mini-label">NEW ITEM</span><h2>{selectedDate}</h2><div className="kind-switch"><button className={calendarKind==="任务"?"selected":""} onClick={()=>setCalendarKind("任务")}>可完成任务</button><button className={calendarKind==="日程"?"selected":""} onClick={()=>setCalendarKind("日程")}>普通日程</button></div><label>{calendarKind}<input value={eventTitle} onChange={e=>setEventTitle(e.target.value)} placeholder="要安排什么？"/></label><label>时间<input type="time" value={eventTime} onChange={e=>setEventTime(e.target.value)}/></label><label>板块<select value={eventArea} onChange={e=>setEventArea(e.target.value as Area)}>{areas.map(a=><option key={a}>{a}</option>)}</select></label><button className="primary-btn" onClick={addEvent}>加入日历</button><div className="event-list">{state.todos.filter(t=>t.dueDate===selectedDate).map(t=><div key={`t${t.id}`}><button className={`mini-check ${t.done?"done":""}`} onClick={()=>setState(s=>({...s,todos:s.todos.map(x=>x.id===t.id?{...x,done:!x.done}:x)}))}>{t.done?"✓":""}</button><p><strong>{t.dueTime} {t.text}</strong><small>{t.area} · 任务</small></p><button onClick={()=>setState(s=>({...s,todos:s.todos.filter(x=>x.id!==t.id)}))}>×</button></div>)}{state.events.filter(e=>e.date===selectedDate).map(e=><div key={`e${e.id}`}><span className={`area-dot ${e.area}`}/><p><strong>{e.time} {e.title}</strong><small>{e.area} · 日程</small></p><button onClick={()=>setState(s=>({...s,events:s.events.filter(x=>x.id!==e.id)}))}>×</button></div>)}</div></aside></div>
     </div>;
 
-    if (active === "tasks") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">SMALL STEPS, REAL PROGRESS</span><h1>Todo 与习惯</h1><p>三个板块分开推进，完成比完美更重要。</p></div><div className="task-columns">{areas.map(area=><section className={`panel task-col ${area}`} key={area}><div className="panel-title"><h2>{area}</h2><span>{state.todos.filter(t=>t.area===area&&t.done).length}/{state.todos.filter(t=>t.area===area).length}</span></div><div className="todo-list">{state.todos.filter(t=>t.area===area).map(t=><label className={`todo ${t.done?"done":""}`} key={t.id}><button className="check" onClick={()=>setState(s=>({...s,todos:s.todos.map(x=>x.id===t.id?{...x,done:!x.done}:x)}))}>{t.done?"✓":""}</button><span className="task-copy"><strong>{t.text}</strong></span><button className="remove" onClick={()=>setState(s=>({...s,todos:s.todos.filter(x=>x.id!==t.id)}))}>×</button></label>)}</div></section>)}</div><div className="panel add-row"><input value={todoText} onChange={e=>setTodoText(e.target.value)} placeholder="添加一项具体行动…"/><select value={todoArea} onChange={e=>setTodoArea(e.target.value as Area)}>{areas.map(a=><option key={a}>{a}</option>)}</select><button className="primary-btn" onClick={addTodo}>添加</button></div></div>;
+    if (active === "tasks") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">SMALL STEPS, REAL PROGRESS</span><h1>Todo 与习惯</h1><p>设置日期的任务会自动进入日历；从任意入口完成，另一边同步更新。</p></div><div className="task-columns">{areas.map(area=><section className={`panel task-col ${area}`} key={area}><div className="panel-title"><h2>{area}</h2><span>{state.todos.filter(t=>t.area===area&&t.done).length}/{state.todos.filter(t=>t.area===area).length}</span></div><div className="todo-list">{state.todos.filter(t=>t.area===area).map(t=><label className={`todo ${t.done?"done":""}`} key={t.id}><button className="check" onClick={()=>setState(s=>({...s,todos:s.todos.map(x=>x.id===t.id?{...x,done:!x.done}:x)}))}>{t.done?"✓":""}</button><span className="task-copy"><strong>{t.text}</strong><small>{t.dueDate?`${t.dueDate} ${t.dueTime??""} · 已同步日历`:"待安排"}</small></span><button className="remove" onClick={()=>setState(s=>({...s,todos:s.todos.filter(x=>x.id!==t.id)}))}>×</button></label>)}</div></section>)}</div><div className="panel add-row task-add"><input value={todoText} onChange={e=>setTodoText(e.target.value)} placeholder="添加一项具体行动…"/><select value={todoArea} onChange={e=>setTodoArea(e.target.value as Area)}>{areas.map(a=><option key={a}>{a}</option>)}</select><input type="date" value={todoDate} onChange={e=>setTodoDate(e.target.value)}/><input type="time" value={todoTime} onChange={e=>setTodoTime(e.target.value)} disabled={!todoDate}/><button className="primary-btn" onClick={addTodo}>添加</button></div><section className="habit-section"><div className="section-intro compact"><span className="eyebrow">MY ROUTINES</span><h1>我的日常习惯</h1><p>按周目标累计，不会因为漏掉一天全部归零。</p></div><div className="habit-grid">{state.habits.map(h=><article className={`habit-card ${h.doneDates.includes(today)?"checked":""}`} key={h.id}><button className="habit-main" onClick={()=>toggleHabit(h.id)}><span className="habit-icon">{h.doneDates.includes(today)?"✓":"○"}</span><span><strong>{h.name}</strong><small>本周目标 {h.target} 次 · +{h.points} 分</small></span></button><div className="habit-week">{Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);const key=dateKey(d);return <i className={h.doneDates.includes(key)?"done":""} key={key}/>})}</div><button className="remove" onClick={()=>setState(s=>({...s,habits:s.habits.filter(x=>x.id!==h.id)}))}>删除</button></article>)}</div><div className="panel habit-add"><input value={habitName} onChange={e=>setHabitName(e.target.value)} placeholder="添加日常习惯…"/><select value={habitArea} onChange={e=>setHabitArea(e.target.value as Area)}>{areas.map(a=><option key={a}>{a}</option>)}</select><label>每周目标<input type="number" min="1" max="7" value={habitTarget} onChange={e=>setHabitTarget(Number(e.target.value)||1)}/></label><button className="primary-btn" onClick={()=>{if(!habitName.trim())return;setState(s=>({...s,habits:[...s.habits,{id:Date.now(),name:habitName.trim(),area:habitArea,target:habitTarget,points:3,core:s.habits.filter(h=>h.core).length<5,doneDates:[]}]}));setHabitName("")}}>创建习惯</button></div></section></div>;
 
     if (active === "idea") return <div className="page-stack">
       <div className="section-intro"><span className="eyebrow">FROM A SPARK TO A STORY</span><h1>灵感生成器</h1><p>先完整保存真实灵感，再决定是否把它发展成选题。</p></div>
@@ -234,9 +261,9 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
 
     if (active === "viral") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">LEARN, DON'T COPY</span><h1>网络爆款库</h1><p>网站会真实访问公开链接、提取正文并做基础结构拆解；需要登录或强反爬的平台可能无法读取。</p></div><section className="panel viral-add"><input value={viralTitle} onChange={e=>setViralTitle(e.target.value)} placeholder="标题可选，抓取成功后会自动填写"/><input value={viralUrl} onChange={e=>setViralUrl(e.target.value)} placeholder="粘贴公开内容链接"/><select value={viralPlatform} onChange={e=>setViralPlatform(e.target.value)}><option>小红书</option><option>抖音</option><option>视频号</option><option>其他</option></select><button className="primary-btn" disabled={scraping} onClick={scrapeViral}>{scraping?"正在访问…":"访问并拆解"}</button></section>{scrapeMessage&&<p className="scrape-message">{scrapeMessage}</p>}{state.virals.length===0?<Empty text="粘贴一条公开链接，建立属于你的参考资料库。"/>:<div className="viral-list">{state.virals.map(v=><article className="viral-card" key={v.id}><div className="viral-source"><span>{v.platform}</span><a href={v.url||"#"} target="_blank" rel="noreferrer">原内容 ↗</a></div><h2>{v.title}</h2><div className="analysis"><p><b>原文钩子</b>{v.hook}</p><p><b>内容结构</b>{v.structure??"等待补充"}</p><p><b>原创转化</b>{v.lesson}</p></div><button className="text-btn" onClick={()=>{setIdeaInput(v.title);setActive("idea")}}>转化成我的选题 →</button></article>)}</div>}</div>;
 
-    if (active === "review") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">REWARD REAL OUTPUT</span><h1>今日创作复盘</h1><p>记录真实产出，也给努力一个你真正期待的回报。</p></div><section className="reward-banner"><div><small>本周创作能量</small><strong>{weekPoints}</strong><span> / {state.weeklyGoal} 点</span></div><p>发布 +20 · 拍摄 +10 · 剪辑 +8 · 脚本 +6 · 灵感 +2</p></section><section className="panel reward-editor"><div><span className="mini-label">WEEKLY REWARD</span><h2>满多少分，奖励自己什么？</h2></div><label>目标积分<input type="number" min="10" step="10" value={state.weeklyGoal} onChange={e=>setState(s=>({...s,weeklyGoal:Number(e.target.value)||100}))}/></label><label>我的奖励<input value={state.rewardText} onChange={e=>setState(s=>({...s,rewardText:e.target.value}))} placeholder="例如：去吃一次想吃的店"/></label><div className="reward-suggestions"><span>按你的爱好推荐：</span>{["去书店认真挑一本书","买一件喜欢的手帐或文具","安排半天独处和散步","去吃一次收藏很久的店"].map(x=><button key={x} onClick={()=>setState(s=>({...s,rewardText:x}))}>{x}</button>)}</div><p className="reward-result">{weekPoints>=state.weeklyGoal?`你做到了。去兑现奖励：${state.rewardText}`:`还差 ${Math.max(0,state.weeklyGoal-weekPoints)} 分。不是要逼自己，是让每一步努力都被看见。`}</p></section><div className="counter-grid">{([["ideas","产生灵感",2],["scripts","完成脚本",6],["filmed","拍摄视频",10],["edited","剪辑视频",8],["published","发布内容",20]] as [keyof Review,string,number][]).map(([key,label,score])=><article className="counter" key={key}><span>+{score}</span><strong>{label}</strong><div><button onClick={()=>saveReview(key,Math.max(0,(todayReview[key] as number)-1))}>−</button><b>{todayReview[key]}</b><button onClick={()=>saveReview(key,(todayReview[key] as number)+1)}>＋</button></div></article>)}</div><blockquote className="encouragement">{weekPoints===0?"不必等状态完美，先完成一个最小动作，今天就已经开始改变。":weekPoints<50?"你不是进度太慢，你是在建立一套可以长期走下去的节奏。":weekPoints<state.weeklyGoal?"已经走了很远。继续做真实的事，结果会慢慢追上你。":`这周的你没有辜负自己。${state.rewardText}，请认真去享受。`}</blockquote><section className="panel reflection"><h2>今天创作了什么？</h2><textarea value={todayReview.note} onChange={e=>saveReview("note",e.target.value)} placeholder="记录完成的内容、遇到的问题、值得重复的方法，以及明天最重要的一步…"/><small>自动保存 · 不需要写得完整</small></section></div>;
+    if (active === "review") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">REWARD REAL OUTPUT</span><h1>今日创作复盘</h1><p>两个账号分别计算，合计积分一起解锁本周奖励。</p></div><section className="score-split"><article><span>工作账号</span><strong>{workPoints}</strong><small>分开记录</small></article><div className="score-plus">＋</div><article><span>自媒体账号</span><strong>{mediaPoints}</strong><small>分开记录</small></article><div className="score-equal">＝</div><article className="total"><span>合计总分</span><strong>{weekPoints}</strong><small>/ {state.weeklyGoal} 达成奖励</small></article></section><div className="account-tabs">{(["工作账号","自媒体账号"] as CreatorAccount[]).map(a=><button className={creatorAccount===a?"selected":""} onClick={()=>setCreatorAccount(a)} key={a}>{a}<small>今天单独记录</small></button>)}</div><section className="reward-banner"><div><small>{creatorAccount} · 今日记录</small><strong>{reviewScore(todayReview)}</strong><span> 点</span></div><p>发布 +20 · 拍摄 +10 · 剪辑 +8 · 脚本 +6 · 灵感 +2</p></section><section className="panel reward-editor"><div><span className="mini-label">WEEKLY REWARD</span><h2>满多少分，奖励自己什么？</h2></div><label>目标积分<input type="number" min="10" step="10" value={state.weeklyGoal} onChange={e=>setState(s=>({...s,weeklyGoal:Number(e.target.value)||100}))}/></label><label>我的奖励<input value={state.rewardText} onChange={e=>setState(s=>({...s,rewardText:e.target.value}))} placeholder="例如：去吃一次想吃的店"/></label><div className="reward-suggestions"><span>按你的爱好推荐：</span>{["去书店认真挑一本书","买一件喜欢的手帐或文具","安排半天独处和散步","去吃一次收藏很久的店"].map(x=><button key={x} onClick={()=>setState(s=>({...s,rewardText:x}))}>{x}</button>)}</div><p className="reward-result">{weekPoints>=state.weeklyGoal?`两个账号合计达成。去兑现奖励：${state.rewardText}`:`两个账号合计还差 ${Math.max(0,state.weeklyGoal-weekPoints)} 分。`}</p></section><div className="counter-grid">{([["ideas","产生灵感",2],["scripts","完成脚本",6],["filmed","拍摄视频",10],["edited","剪辑视频",8],["published","发布内容",20]] as [keyof Review,string,number][]).map(([key,label,score])=><article className="counter" key={key}><span>+{score}</span><strong>{label}</strong><div><button onClick={()=>saveReview(key,Math.max(0,(todayReview[key] as number)-1))}>−</button><b>{todayReview[key]}</b><button onClick={()=>saveReview(key,(todayReview[key] as number)+1)}>＋</button></div></article>)}</div><blockquote className="encouragement">{weekPoints===0?"不必等状态完美，先完成一个最小动作，今天就已经开始改变。":weekPoints<50?"你不是进度太慢，你是在建立一套可以长期走下去的节奏。":weekPoints<state.weeklyGoal?"两个账号都在一点点积累，真实行动不会白费。":`这周的你没有辜负自己。${state.rewardText}，请认真去享受。`}</blockquote><section className="panel reflection"><h2>{creatorAccount}今天创作了什么？</h2><textarea value={todayReview.note} onChange={e=>saveReview("note",e.target.value)} placeholder="记录完成的内容、遇到的问题、值得重复的方法，以及明天最重要的一步…"/><small>自动保存 · 两个账号的复盘彼此独立</small></section></div>;
 
-    if (active === "life") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">A LIFE WORTH NOTICING</span><h1>阅读与生活</h1><p>阅读、手帐、运动和新体验，不是额外任务，而是生活本身。</p></div><div className="life-grid"><section className="panel life-section"><span className="mini-label">READING</span><h2>今天读了什么？</h2><textarea value={state.reading} onChange={e=>setState(s=>({...s,reading:e.target.value}))} placeholder="书名、页数、摘录，或一个真正触动你的想法…"/></section><section className="panel life-section"><span className="mini-label">JOURNAL</span><h2>今日手帐</h2><p className="prompt">今天有什么微小的瞬间，值得被你记住？</p><textarea value={state.journal} onChange={e=>setState(s=>({...s,journal:e.target.value}))} placeholder="不用写得漂亮，留下真实的一句话就好…"/></section><button className={`panel habit-toggle ${state.exercise?"on":""}`} onClick={()=>setState(s=>({...s,exercise:!s.exercise}))}><span>运动习惯</span><strong>{state.exercise?"✓ 今天动过了":"最低行动：散步 10 分钟"}</strong><small>状态不好时，完成最低版本也算成功</small></button><section className="panel mini-experience"><span className="mini-label">NEW EXPERIENCE</span><h2>{experience}</h2><div><button className="primary-btn" onClick={()=>setState(s=>({...s,experienceDone:!s.experienceDone}))}>{state.experienceDone?"✓ 已完成":"接受体验"}</button><button className="ghost-btn" onClick={()=>setExperience(experiences[(experiences.indexOf(experience)+1)%experiences.length])}>换一个</button></div></section></div></div>;
+    if (active === "life") { const coreHabits=state.habits.filter(h=>["阅读","写手帐","运动","新体验"].includes(h.name)); const lit=coreHabits.filter(h=>h.doneDates.includes(today)).length; return <div className="page-stack"><div className="section-intro"><span className="eyebrow">A LIFE WORTH NOTICING</span><h1>生活能量花园</h1><p>不用写记录，点一下就完成。四片花瓣慢慢亮起来，就是今天照顾过自己的证据。</p></div><section className="garden"><div className={`flower lit-${lit}`}><span className={coreHabits.find(h=>h.name==="阅读")?.doneDates.includes(today)?"lit":""}>阅</span><span className={coreHabits.find(h=>h.name==="写手帐")?.doneDates.includes(today)?"lit":""}>帐</span><span className={coreHabits.find(h=>h.name==="运动")?.doneDates.includes(today)?"lit":""}>动</span><span className={coreHabits.find(h=>h.name==="新体验")?.doneDates.includes(today)?"lit":""}>新</span><i/></div><div><span className="mini-label">TODAY'S BLOOM</span><h2>{lit===4?"今天的生活之花完整开放了":`已经点亮 ${lit} / 4 片花瓣`}</h2><p>{lit===0?"不必一次完成全部，先从最容易的一片开始。":lit<4?"你正在把普通的一天，过成值得记住的一天。":"今天的你不只完成了任务，也认真生活了。"}</p></div></section><div className="life-check-grid">{coreHabits.map(h=><button className={`life-check ${h.doneDates.includes(today)?"done":""}`} key={h.id} onClick={()=>toggleHabit(h.id)}><span>{h.name==="阅读"?"▤":h.name==="写手帐"?"✎":h.name==="运动"?"◌":"✦"}</span><strong>{h.name}</strong><small>{h.doneDates.includes(today)?"✓ 今天已完成":h.name==="运动"?"最低行动：活动 10 分钟":h.name==="新体验"?"今天给自己一个新契机":"点一下完成打卡"}</small></button>)}</div><section className="panel experience-draw"><div><span className="mini-label">TODAY'S EXPERIENCE CARD</span><h2>今天试试看</h2><span className="time-pill">约 15 分钟 · 可以换 3 次</span></div><h3>{experience}</h3><div><button className="primary-btn" onClick={()=>{const h=state.habits.find(x=>x.name==="新体验");if(h&&!h.doneDates.includes(today))toggleHabit(h.id)}}>接受并完成</button><button className="ghost-btn" onClick={()=>setExperience(experiences[(experiences.indexOf(experience)+1)%experiences.length])}>换一张</button></div></section><blockquote className="encouragement">生活不是完成工作之后才开始。阅读几页、写一页手帐、动一动身体，都是在把自己重新放回生活中央。</blockquote></div> }
 
     return <div className="page-stack"><div className="section-intro"><span className="eyebrow">YOUR DATA, YOURS</span><h1>数据与账户</h1><p>跨设备同步，随时导出，不把重要积累困在一个设备里。</p></div><section className="account-card panel"><div className="account-avatar">77</div><div><small>当前账户</small><strong>{accountEmail ?? "本机预览模式"}</strong><span><i className={accountEmail?"online":""}/>{sync}</span></div>{accountEmail?<a href="/signout-with-chatgpt?return_to=/">退出登录</a>:<a className="primary-link" href="/signin-with-chatgpt?return_to=/">使用邮箱登录并同步</a>}</section><div className="data-grid"><button className="panel export-card" onClick={()=>exportData("json")}><span>完整备份</span><strong>导出 JSON</strong><small>包含全部日程、选题、复盘和生活记录</small></button><button className="panel export-card" onClick={()=>exportData("csv")}><span>表格数据</span><strong>导出 CSV</strong><small>可用 Excel 打开任务、日程和选题</small></button><section className="panel privacy"><span className="mini-label">PRIVACY</span><h2>默认私人访问</h2><p>登录后的数据按账户隔离。浏览器会保留一份临时副本，云端是跨设备同步来源。</p></section></div></div>;
   })();
