@@ -7,7 +7,8 @@ type Area = "工作" | "自媒体" | "生活";
 type Todo = { id: number; text: string; done: boolean; area: Area; dueDate?: string; dueTime?: string };
 type CalEvent = { id: number; title: string; date: string; time: string; area: Area };
 type Topic = { id: number; title: string; angle: string; platform: string; status: string };
-type Viral = { id: number; title: string; url: string; platform: string; hook: string; lesson: string; structure?: string; mediaKey?: string; mediaUrl?: string; mediaType?: "image"|"video"; mediaName?: string };
+type ViralAnalysis = { score: number; hook: string; audience: string; reasons: string[]; structure: string; angles: string[]; advice: string };
+type Viral = { id: number; title: string; url: string; platform: string; hook: string; lesson: string; structure?: string; sourceText?: string; analysis?: ViralAnalysis; mediaKey?: string; mediaUrl?: string; mediaType?: "image"|"video"; mediaName?: string };
 type CreatorAccount = "工作账号" | "自媒体账号";
 type Review = { date: string; account: CreatorAccount; ideas: number; scripts: number; filmed: number; edited: number; published: number; note: string };
 type Habit = { id: number; name: string; area: Area; target: number; points: number; core: boolean; doneDates: string[] };
@@ -126,6 +127,7 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState("");
+  const [analyzingId, setAnalyzingId] = useState<number | null>(null);
   const [creatorAccount, setCreatorAccount] = useState<CreatorAccount>("工作账号");
   const [calendarKind, setCalendarKind] = useState<"任务"|"日程">("任务");
   const [habitName, setHabitName] = useState("");
@@ -265,6 +267,29 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
       setUploading(false);
     }
   }
+  async function analyzeViral(item: Viral) {
+    setAnalyzingId(item.id);
+    setUploadMessage("DeepSeek 正在分析素材…");
+    try {
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: item.title, platform: item.platform, sourceText: item.sourceText, hook: item.hook, structure: item.structure }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        if (data.error === "ai_not_configured") throw new Error("DeepSeek 密钥尚未配置");
+        if (data.error === "material_too_short") throw new Error("请先补充素材文字、字幕或画面描述");
+        throw new Error(data.detail || "AI 分析暂时失败");
+      }
+      setState(s => ({ ...s, virals: s.virals.map(v => v.id === item.id ? { ...v, analysis: data } : v) }));
+      setUploadMessage("AI 分析完成，结果已自动保存");
+    } catch (error) {
+      setUploadMessage(error instanceof Error ? error.message : "AI 分析暂时失败");
+    } finally {
+      setAnalyzingId(null);
+    }
+  }
   function exportData(type: "json"|"csv") {
     let content = JSON.stringify(state, null, 2), mime = "application/json", name = "77-workbench-backup.json";
     if (type === "csv") {
@@ -331,8 +356,11 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
       {state.virals.length===0?<Empty text="粘贴一条公开链接，或上传截图、视频，建立属于你的参考资料库。"/>:<div className="viral-list">{state.virals.map(v=><article className="viral-card" key={v.id}>
         <div className="viral-source"><span>{v.platform}</span>{v.url&&<a href={v.url} target="_blank" rel="noreferrer">原内容 ↗</a>}</div>
         {v.mediaUrl&&<div className="viral-media">{v.mediaType==="video"?<video controls preload="metadata" src={v.mediaUrl}/>:<img src={v.mediaUrl} alt={v.title}/>}<small>{v.mediaName}</small></div>}
-        <h2>{v.title}</h2><div className="analysis"><p><b>原文钩子</b>{v.hook}</p><p><b>内容结构</b>{v.structure??"等待补充"}</p><p><b>原创转化</b>{v.lesson}</p></div>
-        <div className="viral-actions"><button className="text-btn" onClick={()=>{setIdeaInput(v.title);setActive("idea")}}>转化成我的选题 →</button><button className="remove" onClick={()=>{if(v.mediaKey)fetch(`/api/upload?key=${encodeURIComponent(v.mediaKey)}`,{method:"DELETE"});setState(s=>({...s,virals:s.virals.filter(x=>x.id!==v.id)}))}}>删除</button></div>
+        <h2>{v.title}</h2>
+        <label className="source-text"><span>素材文字 / 视频字幕 / 画面描述</span><textarea value={v.sourceText??""} onChange={e=>setState(s=>({...s,virals:s.virals.map(x=>x.id===v.id?{...x,sourceText:e.target.value}:x)}))} placeholder="链接抓取成功会使用正文；上传视频或截图时，请粘贴字幕，或简单描述画面和口播内容，DeepSeek 才能准确分析。"/></label>
+        <div className="ai-command"><div><span className="mini-label">DEEPSEEK ANALYSIS</span><strong>{v.analysis?`爆款潜力 ${v.analysis.score} 分`:"让 AI 拆解这条内容"}</strong></div><button className="primary-btn" disabled={analyzingId===v.id} onClick={()=>analyzeViral(v)}>{analyzingId===v.id?"分析中…":v.analysis?"重新分析":"开始 AI 分析"}</button></div>
+        {v.analysis?<section className="ai-result"><div><b>钩子</b><p>{v.analysis.hook}</p></div><div><b>目标人群</b><p>{v.analysis.audience}</p></div><div><b>爆款原因</b><ul>{v.analysis.reasons.map(x=><li key={x}>{x}</li>)}</ul></div><div><b>结构节奏</b><p>{v.analysis.structure}</p></div><div className="ai-angles"><b>为 77 生成的原创选题</b>{v.analysis.angles.map((x,i)=><article key={x}><span>{i+1}</span><p>{x}</p><button onClick={()=>setState(s=>({...s,topics:[...s.topics,{id:Date.now()+i,title:x,angle:`来自「${v.title}」的 AI 转化`,platform:v.platform,status:"待写脚本"}]}))}>加入选题库</button></article>)}</div><div><b>避免同质化</b><p>{v.analysis.advice}</p></div></section>:<div className="analysis"><p><b>原文钩子</b>{v.hook}</p><p><b>内容结构</b>{v.structure??"等待补充"}</p><p><b>原创转化</b>{v.lesson}</p></div>}
+        <div className="viral-actions"><button className="text-btn" onClick={()=>{setIdeaInput(v.title);setActive("idea")}}>继续发展选题 →</button><button className="remove" onClick={()=>{if(v.mediaKey)fetch(`/api/upload?key=${encodeURIComponent(v.mediaKey)}`,{method:"DELETE"});setState(s=>({...s,virals:s.virals.filter(x=>x.id!==v.id)}))}}>删除</button></div>
       </article>)}</div>}
     </div>;
 
