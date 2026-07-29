@@ -7,7 +7,7 @@ type Area = "工作" | "自媒体" | "生活";
 type Todo = { id: number; text: string; done: boolean; area: Area; dueDate?: string; dueTime?: string };
 type CalEvent = { id: number; title: string; date: string; time: string; area: Area };
 type Topic = { id: number; title: string; angle: string; platform: string; status: string };
-type Viral = { id: number; title: string; url: string; platform: string; hook: string; lesson: string; structure?: string };
+type Viral = { id: number; title: string; url: string; platform: string; hook: string; lesson: string; structure?: string; mediaKey?: string; mediaUrl?: string; mediaType?: "image"|"video"; mediaName?: string };
 type CreatorAccount = "工作账号" | "自媒体账号";
 type Review = { date: string; account: CreatorAccount; ideas: number; scripts: number; filmed: number; edited: number; published: number; note: string };
 type Habit = { id: number; name: string; area: Area; target: number; points: number; core: boolean; doneDates: string[] };
@@ -123,6 +123,9 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
   const [manualPlatform, setManualPlatform] = useState("小红书");
   const [scraping, setScraping] = useState(false);
   const [scrapeMessage, setScrapeMessage] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadMessage, setUploadMessage] = useState("");
   const [creatorAccount, setCreatorAccount] = useState<CreatorAccount>("工作账号");
   const [calendarKind, setCalendarKind] = useState<"任务"|"日程">("任务");
   const [habitName, setHabitName] = useState("");
@@ -234,6 +237,34 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
       setScraping(false);
     }
   }
+  async function uploadViralMedia() {
+    if (!uploadFile) { setUploadMessage("请先选择一张截图或一个视频"); return; }
+    setUploading(true);
+    setUploadMessage("正在保存到你的私人文件空间…");
+    try {
+      const form = new FormData();
+      form.append("file", uploadFile);
+      const response = await fetch("/api/upload", { method: "POST", body: form });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setState(s => ({ ...s, virals: [...s.virals, {
+        id: Date.now(),
+        title: viralTitle.trim() || uploadFile.name.replace(/\.[^.]+$/, ""),
+        url: viralUrl.trim(),
+        platform: viralPlatform,
+        hook: "素材已保存，请根据画面或口播补充开头钩子",
+        structure: "等待手动拆解",
+        lesson: "保留素材作为参考，转化时加入你的真实经历和个人判断。",
+        mediaKey: data.key, mediaUrl: data.url, mediaType: data.type, mediaName: data.name,
+      }] }));
+      setUploadFile(null); setViralTitle(""); setViralUrl("");
+      setUploadMessage("素材已上传，可以在下方直接预览");
+    } catch (error) {
+      setUploadMessage(error instanceof Error && error.message ? error.message : "上传失败，请稍后重试");
+    } finally {
+      setUploading(false);
+    }
+  }
   function exportData(type: "json"|"csv") {
     let content = JSON.stringify(state, null, 2), mime = "application/json", name = "77-workbench-backup.json";
     if (type === "csv") {
@@ -286,7 +317,24 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
 
     if (active === "topics") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">CONTENT PIPELINE</span><h1>正式选题库</h1><p>从灵感进入，也可以直接手动添加一个已经想清楚的选题。</p></div><section className="panel manual-topic"><input value={manualTopic} onChange={e=>setManualTopic(e.target.value)} placeholder="手动输入选题标题…"/><select value={manualPlatform} onChange={e=>setManualPlatform(e.target.value)}><option>小红书</option><option>抖音</option><option>视频号</option><option>其他</option></select><button className="primary-btn" onClick={()=>{if(!manualTopic.trim())return;setState(s=>({...s,topics:[...s.topics,{id:Date.now(),title:manualTopic.trim(),angle:"手动添加",platform:manualPlatform,status:"待写脚本"}]}));setManualTopic("")}}>添加到选题库</button></section>{state.topics.length===0?<Empty text="还没有正式选题，可以手动添加，或者去灵感生成器发展一个想法。" action={()=>setActive("idea")}/>:<div className="topic-board">{["待写脚本","待拍摄","待剪辑","待发布","已发布"].map(status=><section key={status}><header>{status}<span>{state.topics.filter(t=>t.status===status).length}</span></header>{state.topics.filter(t=>t.status===status).map(t=><article className="topic-card" key={t.id}><span>{t.platform}</span><h3>{t.title}</h3><small>{t.angle}</small><select value={t.status} onChange={e=>setState(s=>({...s,topics:s.topics.map(x=>x.id===t.id?{...x,status:e.target.value}:x)}))}>{["待写脚本","待拍摄","待剪辑","待发布","已发布"].map(x=><option key={x}>{x}</option>)}</select></article>)}</section>)}</div>}</div>;
 
-    if (active === "viral") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">LEARN, DON'T COPY</span><h1>网络爆款库</h1><p>网站会真实访问公开链接、提取正文并做基础结构拆解；需要登录或强反爬的平台可能无法读取。</p></div><section className="panel viral-add"><input value={viralTitle} onChange={e=>setViralTitle(e.target.value)} placeholder="标题可选，抓取成功后会自动填写"/><input value={viralUrl} onChange={e=>setViralUrl(e.target.value)} placeholder="粘贴公开内容链接"/><select value={viralPlatform} onChange={e=>setViralPlatform(e.target.value)}><option>小红书</option><option>抖音</option><option>视频号</option><option>其他</option></select><button className="primary-btn" disabled={scraping} onClick={scrapeViral}>{scraping?"正在访问…":"访问并拆解"}</button></section>{scrapeMessage&&<p className="scrape-message">{scrapeMessage}</p>}{state.virals.length===0?<Empty text="粘贴一条公开链接，建立属于你的参考资料库。"/>:<div className="viral-list">{state.virals.map(v=><article className="viral-card" key={v.id}><div className="viral-source"><span>{v.platform}</span><a href={v.url||"#"} target="_blank" rel="noreferrer">原内容 ↗</a></div><h2>{v.title}</h2><div className="analysis"><p><b>原文钩子</b>{v.hook}</p><p><b>内容结构</b>{v.structure??"等待补充"}</p><p><b>原创转化</b>{v.lesson}</p></div><button className="text-btn" onClick={()=>{setIdeaInput(v.title);setActive("idea")}}>转化成我的选题 →</button></article>)}</div>}</div>;
+    if (active === "viral") return <div className="page-stack">
+      <div className="section-intro"><span className="eyebrow">LEARN, DON&apos;T COPY</span><h1>网络爆款库</h1><p>链接打不开也没关系：可以直接上传截图或视频，把参考素材完整留在私人工作台。</p></div>
+      <section className="panel viral-add"><input value={viralTitle} onChange={e=>setViralTitle(e.target.value)} placeholder="标题可选，抓取成功后会自动填写"/><input value={viralUrl} onChange={e=>setViralUrl(e.target.value)} placeholder="粘贴公开内容链接"/><select value={viralPlatform} onChange={e=>setViralPlatform(e.target.value)}><option>小红书</option><option>抖音</option><option>视频号</option><option>其他</option></select><button className="primary-btn" disabled={scraping} onClick={scrapeViral}>{scraping?"正在访问…":"访问并拆解"}</button></section>
+      {scrapeMessage&&<p className="scrape-message">{scrapeMessage}</p>}
+      <section className="panel media-upload">
+        <div><span className="mini-label">BACKUP THE ORIGINAL</span><h2>上传截图或视频</h2><p>支持手机相册、截图和视频，单个文件不超过 50MB。原链接可留空。</p></div>
+        <label className="upload-picker"><input type="file" accept="image/*,video/*" onChange={e=>setUploadFile(e.target.files?.[0]??null)}/><span>{uploadFile?uploadFile.name:"选择截图或视频"}</span><small>{uploadFile?`${uploadFile.type.startsWith("video/")?"视频":"图片"} · ${(uploadFile.size/1024/1024).toFixed(1)}MB`:"点击后从手机相册或电脑文件中选择"}</small></label>
+        <button className="primary-btn" disabled={uploading||!uploadFile} onClick={uploadViralMedia}>{uploading?"上传中…":"保存素材"}</button>
+      </section>
+      {uploadMessage&&<p className="scrape-message">{uploadMessage}</p>}
+      <p className="capability-note">上传会保存原素材并支持直接预览；当前不会假装自动看懂视频，钩子、结构和可借鉴点可在后续接入视觉 AI 后自动生成。</p>
+      {state.virals.length===0?<Empty text="粘贴一条公开链接，或上传截图、视频，建立属于你的参考资料库。"/>:<div className="viral-list">{state.virals.map(v=><article className="viral-card" key={v.id}>
+        <div className="viral-source"><span>{v.platform}</span>{v.url&&<a href={v.url} target="_blank" rel="noreferrer">原内容 ↗</a>}</div>
+        {v.mediaUrl&&<div className="viral-media">{v.mediaType==="video"?<video controls preload="metadata" src={v.mediaUrl}/>:<img src={v.mediaUrl} alt={v.title}/>}<small>{v.mediaName}</small></div>}
+        <h2>{v.title}</h2><div className="analysis"><p><b>原文钩子</b>{v.hook}</p><p><b>内容结构</b>{v.structure??"等待补充"}</p><p><b>原创转化</b>{v.lesson}</p></div>
+        <div className="viral-actions"><button className="text-btn" onClick={()=>{setIdeaInput(v.title);setActive("idea")}}>转化成我的选题 →</button><button className="remove" onClick={()=>{if(v.mediaKey)fetch(`/api/upload?key=${encodeURIComponent(v.mediaKey)}`,{method:"DELETE"});setState(s=>({...s,virals:s.virals.filter(x=>x.id!==v.id)}))}}>删除</button></div>
+      </article>)}</div>}
+    </div>;
 
     if (active === "review") return <div className="page-stack"><div className="section-intro"><span className="eyebrow">REWARD REAL OUTPUT</span><h1>今日创作复盘</h1><p>两个账号分别计算，合计积分一起解锁本周奖励。</p></div><section className="score-split"><article><span>工作账号</span><strong>{workPoints}</strong><small>分开记录</small></article><div className="score-plus">＋</div><article><span>自媒体账号</span><strong>{mediaPoints}</strong><small>分开记录</small></article><div className="score-equal">＝</div><article className="total"><span>合计总分</span><strong>{weekPoints}</strong><small>/ {state.weeklyGoal} 达成奖励</small></article></section><div className="account-tabs">{(["工作账号","自媒体账号"] as CreatorAccount[]).map(a=><button className={creatorAccount===a?"selected":""} onClick={()=>setCreatorAccount(a)} key={a}>{a}<small>今天单独记录</small></button>)}</div><section className="reward-banner"><div><small>{creatorAccount} · 今日记录</small><strong>{reviewScore(todayReview)}</strong><span> 点</span></div><p>发布 +20 · 拍摄 +10 · 剪辑 +8 · 脚本 +6 · 灵感 +2</p></section><section className="panel reward-editor"><div><span className="mini-label">WEEKLY REWARD</span><h2>满多少分，奖励自己什么？</h2></div><label>目标积分<input type="number" min="10" step="10" value={state.weeklyGoal} onChange={e=>setState(s=>({...s,weeklyGoal:Number(e.target.value)||100}))}/></label><label>我的奖励<input value={state.rewardText} onChange={e=>setState(s=>({...s,rewardText:e.target.value}))} placeholder="例如：去吃一次想吃的店"/></label><div className="reward-suggestions"><span>按你的爱好推荐：</span>{["去书店认真挑一本书","买一件喜欢的手帐或文具","安排半天独处和散步","去吃一次收藏很久的店"].map(x=><button key={x} onClick={()=>setState(s=>({...s,rewardText:x}))}>{x}</button>)}</div><p className="reward-result">{weekPoints>=state.weeklyGoal?`两个账号合计达成。去兑现奖励：${state.rewardText}`:`两个账号合计还差 ${Math.max(0,state.weeklyGoal-weekPoints)} 分。`}</p></section><div className="counter-grid">{([["ideas","产生灵感",2],["scripts","完成脚本",6],["filmed","拍摄视频",10],["edited","剪辑视频",8],["published","发布内容",20]] as [keyof Review,string,number][]).map(([key,label,score])=><article className="counter" key={key}><span>+{score}</span><strong>{label}</strong><div><button onClick={()=>saveReview(key,Math.max(0,(todayReview[key] as number)-1))}>−</button><b>{todayReview[key]}</b><button onClick={()=>saveReview(key,(todayReview[key] as number)+1)}>＋</button></div></article>)}</div><blockquote className="encouragement">{weekPoints===0?"不必等状态完美，先完成一个最小动作，今天就已经开始改变。":weekPoints<50?"你不是进度太慢，你是在建立一套可以长期走下去的节奏。":weekPoints<state.weeklyGoal?"两个账号都在一点点积累，真实行动不会白费。":`这周的你没有辜负自己。${state.rewardText}，请认真去享受。`}</blockquote><section className="panel reflection"><h2>{creatorAccount}今天创作了什么？</h2><textarea value={todayReview.note} onChange={e=>saveReview("note",e.target.value)} placeholder="记录完成的内容、遇到的问题、值得重复的方法，以及明天最重要的一步…"/><small>自动保存 · 两个账号的复盘彼此独立</small></section></div>;
 
