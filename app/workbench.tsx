@@ -11,7 +11,8 @@ type Viral = { id: number; title: string; url: string; platform: string; hook: s
 type CreatorAccount = "工作账号" | "自媒体账号";
 type Review = { date: string; account: CreatorAccount; ideas: number; scripts: number; filmed: number; edited: number; published: number; note: string };
 type Habit = { id: number; name: string; area: Area; target: number; points: number; core: boolean; doneDates: string[] };
-type AppState = { todos: Todo[]; events: CalEvent[]; topics: Topic[]; virals: Viral[]; reviews: Review[]; habits: Habit[]; inspirations: string[]; reading: string; journal: string; exercise: boolean; experienceDone: boolean; weeklyGoal: number; rewardText: string };
+type InboxItem = { id: number; text: string; createdAt: string };
+type AppState = { todos: Todo[]; events: CalEvent[]; topics: Topic[]; virals: Viral[]; reviews: Review[]; habits: Habit[]; inbox: InboxItem[]; inspirations: string[]; reading: string; journal: string; exercise: boolean; experienceDone: boolean; weeklyGoal: number; rewardText: string };
 
 const areas: Area[] = ["工作", "自媒体", "生活"];
 const nav: { id: Tab; icon: string; label: string; sub: string }[] = [
@@ -45,6 +46,7 @@ const seed: AppState = {
     { id: 103, name: "运动", area: "生活", target: 3, points: 5, core: true, doneDates: [] },
     { id: 104, name: "新体验", area: "生活", target: 3, points: 5, core: true, doneDates: [] },
   ],
+  inbox: [],
   inspirations: [],
   reading: "",
   journal: "",
@@ -90,6 +92,7 @@ function normalizeState(value: Partial<AppState> | null): AppState {
     virals: value?.virals ?? [],
     reviews: (value?.reviews ?? []).map(r => ({ ...r, account: r.account ?? "自媒体账号" })),
     habits: value?.habits ?? seed.habits,
+    inbox: value?.inbox ?? [],
     inspirations: value?.inspirations ?? [],
   };
 }
@@ -125,6 +128,8 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
   const [habitName, setHabitName] = useState("");
   const [habitArea, setHabitArea] = useState<Area>("生活");
   const [habitTarget, setHabitTarget] = useState(5);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureText, setCaptureText] = useState("");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -188,6 +193,15 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
   }
   function toggleHabit(id: number) {
     setState(s=>({...s,habits:s.habits.map(h=>h.id===id?{...h,doneDates:h.doneDates.includes(today)?h.doneDates.filter(d=>d!==today):[...h.doneDates,today]}:h)}));
+  }
+  function captureInbox() {
+    if (!captureText.trim()) return;
+    setState(s=>({...s,inbox:[{id:Date.now(),text:captureText.trim(),createdAt:new Date().toISOString()},...s.inbox]}));
+    setCaptureText("");
+    setCaptureOpen(false);
+  }
+  function organizeInbox(item: InboxItem, area: Area) {
+    setState(s=>({...s,todos:[...s.todos,{id:item.id,text:item.text,done:false,area}],inbox:s.inbox.filter(x=>x.id!==item.id)}));
   }
   async function scrapeViral() {
     if (!viralUrl.trim()) { setScrapeMessage("请先粘贴公开链接"); return; }
@@ -271,6 +285,8 @@ export default function Workbench({ accountEmail }: { accountEmail: string | nul
   const current = nav.find(n=>n.id===active)!;
   return <main className="app-shell">
     {menu&&<button className="backdrop" onClick={()=>setMenu(false)} aria-label="关闭菜单"/>}
+    <button className="capture-fab" onClick={()=>setCaptureOpen(true)}><span>＋</span> 随手记{state.inbox.length>0&&<b>{state.inbox.length}</b>}</button>
+    {captureOpen&&<div className="capture-overlay" onClick={()=>setCaptureOpen(false)}><section className="capture-modal" onClick={e=>e.stopPropagation()}><header><div><span className="mini-label">BRAIN INBOX</span><h2>先放下来，稍后再决定</h2></div><button onClick={()=>setCaptureOpen(false)}>×</button></header><textarea autoFocus value={captureText} onChange={e=>setCaptureText(e.target.value)} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==="Enter")captureInbox()}} placeholder="突然想到什么？不用整理，直接写下来…"/><button className="capture-save" onClick={captureInbox}>放进收件箱</button><small>按 ⌘ + Enter 快速保存</small><div className="capture-list"><h3>待安排 · {state.inbox.length}</h3>{state.inbox.length===0?<p>收件箱是空的，大脑可以轻一点了。</p>:state.inbox.map(item=><article key={item.id}><strong>{item.text}</strong><div><span>安排到：</span>{areas.map(a=><button key={a} onClick={()=>organizeInbox(item,a)}>{a}</button>)}<button onClick={()=>setState(s=>({...s,inbox:s.inbox.filter(x=>x.id!==item.id)}))}>删除</button></div></article>)}</div></section></div>}
     <aside className={`sidebar ${menu?"open":""}`}><div className="brand"><div className="brand-mark">77</div><div><strong>77</strong><span>个人生活与创作工作台</span></div><button className="close-menu" onClick={()=>setMenu(false)}>×</button></div><nav>{nav.map(n=><button key={n.id} className={active===n.id?"active":""} onClick={()=>{setActive(n.id);setMenu(false)}}><span>{n.icon}</span><div><strong>{n.label}</strong><small>{n.sub}</small></div></button>)}</nav><div className="sidebar-foot"><span>账户状态</span><strong><i/> {sync}</strong><small>{accountEmail?"手机和电脑使用同一账户即可同步。":"正式发布后可使用邮箱账户登录。"}</small></div></aside>
     <div className="main-area"><header className="topbar"><button className="menu-btn" onClick={()=>setMenu(true)}>☰</button><div className="mobile-title"><span>{current.icon}</span><strong>{current.label}</strong></div><time>{new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"long",day:"numeric",weekday:"long"}).format(new Date())}</time><div className="sync-pill"><i className={accountEmail?"online":""}/>{sync}</div></header><div className="content">{screen}</div></div>
   </main>;
